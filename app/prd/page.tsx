@@ -1,17 +1,34 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
-import MarkdownOutput from "@/components/MarkdownOutput";
+import { Header } from "@/components/Header";
+import { ResultPanel } from "@/components/ResultPanel";
+import { HistoryPanel } from "@/components/HistoryPanel";
+import { useHistory } from "@/hooks/useHistory";
+import { ArrowLeft, Loader2, RotateCcw } from "lucide-react";
 
 export default function PRDPage() {
   const [idea, setIdea] = useState("");
   const [result, setResult] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
+  const { entries, save, remove, clear } = useHistory<string>("history:prd");
+
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && idea.trim() && !loading) {
+        e.preventDefault();
+        run(idea);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [idea, loading]);
+
+  async function run(value: string) {
     setLoading(true);
     setResult("");
     setError("");
@@ -20,11 +37,25 @@ export default function PRDPage() {
       const res = await fetch("/api/prd", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ idea }),
+        body: JSON.stringify({ idea: value }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? "Something went wrong");
-      setResult(data.prd);
+
+      if (!res.ok) {
+        const data = await res.json();
+        throw new Error(data.error ?? "Something went wrong");
+      }
+
+      const reader = res.body!.getReader();
+      const decoder = new TextDecoder();
+      let accumulated = "";
+      while (true) {
+        const { done, value: chunk } = await reader.read();
+        if (done) break;
+        accumulated += decoder.decode(chunk, { stream: true });
+        setResult(accumulated);
+      }
+
+      save(value, accumulated);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong");
     } finally {
@@ -32,76 +63,101 @@ export default function PRDPage() {
     }
   }
 
-  return (
-    <main className="flex flex-col min-h-screen">
-      <header className="border-b border-gray-200 bg-white px-6 py-4">
-        <div className="max-w-3xl mx-auto flex items-center gap-4">
-          <Link href="/" className="text-sm text-gray-500 hover:text-gray-800 transition-colors">
-            ← Back
-          </Link>
-          <div className="h-4 w-px bg-gray-300" />
-          <span className="text-sm font-medium text-gray-900">📋 PRD Generator</span>
-        </div>
-      </header>
+  function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    run(idea);
+  }
 
-      <div className="flex-1 px-6 py-10">
+  function handleLoad(entry: { input: string; result: string }) {
+    setIdea(entry.input);
+    setResult(entry.result);
+    setError("");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  return (
+    <div className="flex flex-col min-h-screen bg-white dark:bg-zinc-950">
+      <Header />
+
+      <main className="flex-1 px-6 py-10">
         <div className="max-w-3xl mx-auto">
+          <Link
+            href="/"
+            className="inline-flex items-center gap-1.5 text-xs text-zinc-400 dark:text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300 transition-colors mb-8"
+          >
+            <ArrowLeft size={12} />
+            All tools
+          </Link>
+
           <div className="mb-8">
-            <h1 className="text-2xl font-bold text-gray-900 mb-1">PRD Generator</h1>
-            <p className="text-gray-500 text-sm">
-              Describe your product idea and get a full Product Requirements Document.
+            <h1 className="text-2xl font-semibold text-zinc-900 dark:text-zinc-100 tracking-tight mb-1.5">
+              PRD Generator
+            </h1>
+            <p className="text-sm text-zinc-500 dark:text-zinc-400">
+              Describe your product idea and get a structured Product Requirements Document.
             </p>
           </div>
 
-          <form onSubmit={handleSubmit} className="bg-white border border-gray-200 rounded-2xl p-6 mb-8">
-            <label className="block text-sm font-medium text-gray-700 mb-2">
+          <form onSubmit={handleSubmit} className="mb-8">
+            <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 uppercase tracking-wide mb-2">
               Product idea
             </label>
             <textarea
-              className="w-full border border-gray-200 rounded-xl p-3 text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-violet-400 focus:border-transparent resize-none"
+              ref={textareaRef}
+              className="w-full rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-4 py-3 text-sm text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 dark:placeholder:text-zinc-600 focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:focus:ring-indigo-400 focus:border-transparent resize-none transition-shadow"
               rows={5}
-              placeholder="e.g. A mobile app that helps remote teams run async standups with short video clips instead of text updates..."
+              placeholder="e.g. A mobile app that helps remote teams run async standups with short voice clips instead of text updates..."
               value={idea}
               onChange={(e) => setIdea(e.target.value)}
               required
             />
-            <button
-              type="submit"
-              disabled={loading || !idea.trim()}
-              className="mt-4 px-5 py-2.5 bg-violet-600 text-white text-sm font-medium rounded-xl hover:bg-violet-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-            >
-              {loading ? "Generating…" : "Generate PRD"}
-            </button>
+            <div className="mt-3 flex items-center gap-3">
+              <button
+                type="submit"
+                disabled={loading || !idea.trim()}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 dark:bg-indigo-500 text-white text-sm font-medium hover:bg-indigo-700 dark:hover:bg-indigo-400 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              >
+                {loading && <Loader2 size={13} className="animate-spin" />}
+                {loading ? "Generating…" : "Generate PRD"}
+              </button>
+              {result && !loading && (
+                <button
+                  type="button"
+                  onClick={() => run(idea)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+                >
+                  <RotateCcw size={12} />
+                  Regenerate
+                </button>
+              )}
+              {!result && (
+                <span className="text-xs text-zinc-400 dark:text-zinc-500">
+                  {loading ? "Generating…" : <kbd className="font-mono">⌘↵</kbd>}
+                  {!loading && " to generate"}
+                </span>
+              )}
+            </div>
           </form>
 
+          <HistoryPanel
+            entries={entries}
+            onLoad={handleLoad}
+            onDelete={remove}
+            onClear={clear}
+            renderSummary={(input) => input}
+          />
+
           {error && (
-            <div className="bg-red-50 border border-red-200 text-red-700 rounded-xl p-4 text-sm mb-6">
+            <div className="rounded-lg border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 px-4 py-3 text-sm text-red-600 dark:text-red-400 mb-6">
               {error}
             </div>
           )}
 
-          {loading && (
-            <div className="bg-white border border-gray-200 rounded-2xl p-8 text-center text-sm text-gray-400">
-              <div className="animate-pulse">Generating your PRD…</div>
-            </div>
-          )}
-
-          {result && !loading && (
-            <div className="bg-white border border-gray-200 rounded-2xl p-8">
-              <div className="flex items-center justify-between mb-6">
-                <h2 className="text-base font-semibold text-gray-900">Your PRD</h2>
-                <button
-                  onClick={() => navigator.clipboard.writeText(result)}
-                  className="text-xs text-gray-500 hover:text-gray-800 border border-gray-200 rounded-lg px-3 py-1.5 transition-colors"
-                >
-                  Copy
-                </button>
-              </div>
-              <MarkdownOutput content={result} />
-            </div>
+          {result && (
+            <ResultPanel content={result} filename="prd.md" streaming={loading} />
           )}
         </div>
-      </div>
-    </main>
+      </main>
+    </div>
   );
 }

@@ -1,7 +1,5 @@
-import Anthropic from "@anthropic-ai/sdk";
+import client from "@/lib/openai";
 import { NextRequest, NextResponse } from "next/server";
-
-const client = new Anthropic();
 
 export async function POST(req: NextRequest) {
   const { product, competitors } = await req.json();
@@ -16,10 +14,15 @@ export async function POST(req: NextRequest) {
 
   const competitorList = (competitors as string[]).filter(Boolean).join(", ");
 
-  const message = await client.messages.create({
-    model: "claude-sonnet-4-6",
-    max_tokens: 3000,
-    system: `You are a strategic product analyst. Generate a thorough competitive analysis in markdown.
+  try {
+    const stream = await client.chat.completions.create({
+      model: "gpt-5-mini",
+      max_tokens: 3000,
+      stream: true,
+      messages: [
+        {
+          role: "system",
+          content: `You are a strategic product analyst. Generate a thorough competitive analysis in markdown.
 
 Use these sections:
 
@@ -42,18 +45,30 @@ Bullet list of differentiation opportunities for the product.
 One paragraph on how the product should position itself.
 
 Be analytical and specific. Do not pad with generic statements.`,
-    messages: [
-      {
-        role: "user",
-        content: `Product: ${product}\n\nCompetitors: ${competitorList}`,
+        },
+        {
+          role: "user",
+          content: `Product: ${product}\n\nCompetitors: ${competitorList}`,
+        },
+      ],
+    });
+
+    const readable = new ReadableStream({
+      async start(controller) {
+        const encoder = new TextEncoder();
+        for await (const chunk of stream) {
+          const text = chunk.choices[0]?.delta?.content ?? "";
+          if (text) controller.enqueue(encoder.encode(text));
+        }
+        controller.close();
       },
-    ],
-  });
+    });
 
-  const content = message.content[0];
-  if (content.type !== "text") {
-    return NextResponse.json({ error: "Unexpected response type" }, { status: 500 });
+    return new Response(readable, {
+      headers: { "Content-Type": "text/plain; charset=utf-8" },
+    });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : "Unexpected error";
+    return NextResponse.json({ error: message }, { status: 500 });
   }
-
-  return NextResponse.json({ analysis: content.text });
 }
